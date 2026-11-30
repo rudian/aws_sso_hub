@@ -5,11 +5,14 @@ package codecommit
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	cc "github.com/aws/aws-sdk-go-v2/service/codecommit"
 	"github.com/aws/smithy-go"
 
@@ -35,12 +38,15 @@ type API interface {
 	ListRepositories(ctx context.Context) ([]RepoMeta, error)                      // all pages with metadata (BatchGet in chunks of 25)
 }
 
-// Factory builds an API client for credentials and a region.
-type Factory func(p aws.CredentialsProvider, region string) API
+// Factory builds an API client for credentials, a region and the HTTP proxy (host:port) of the profile's
+// portal ("" = none).
+type Factory func(p aws.CredentialsProvider, region, proxy string) API
 
 // NewFactory returns the production factory. endpoint "" means AWS; tests and sandbox mode pass a local URL.
+// With a proxy every request goes through it and never directly: the proxy is there because the organization
+// allows AWS only from its egress IP.
 func NewFactory(endpoint string) Factory {
-	return func(p aws.CredentialsProvider, region string) API {
+	return func(p aws.CredentialsProvider, region, proxy string) API {
 		opts := cc.Options{
 			Region:           region,
 			Credentials:      p,
@@ -49,6 +55,12 @@ func NewFactory(endpoint string) Factory {
 		}
 		if endpoint != "" {
 			opts.BaseEndpoint = aws.String(endpoint)
+		}
+		if proxy != "" {
+			proxyURL := &url.URL{Scheme: "http", Host: proxy}
+			opts.HTTPClient = awshttp.NewBuildableClient().WithTransportOptions(func(t *http.Transport) {
+				t.Proxy = http.ProxyURL(proxyURL)
+			})
 		}
 		return &client{c: cc.New(opts)}
 	}
@@ -132,6 +144,7 @@ type Account struct {
 	Profiles          []string
 	Preferred         string
 	Provider          aws.CredentialsProvider
+	Proxy             string // HTTP proxy (host:port) of the preferred profile's portal; "" = none
 	Usable            bool
 }
 
@@ -204,7 +217,7 @@ func Detect(ctx context.Context, qs []Query, accounts []Account, f Factory) map[
 				skip(a, g, g.names)
 				continue
 			}
-			client := f(a.Provider, g.region)
+			client := f(a.Provider, g.region, a.Proxy)
 			for i := 0; i < len(g.names); i += batchSize {
 				end := i + batchSize
 				if end > len(g.names) {
@@ -291,4 +304,20 @@ func IsNotSignedIn(err error) bool {
 		return ae.Code == api.ErrNotSignedIn || ae.Code == api.ErrSessionExpired
 	}
 	return false
+}
+
+// Action names the CodeCommit call an error came from, e.g. codecommit:ListRepositories; "" = unknown.
+func Action(err error) string {
+	var oe *smithy.OperationError
+	if errors.As(err, &oe) {
+		return strings.ToLower(oe.Service()) + ":" + oe.Operation()
+	}
+	return ""
+}
+
+// IsExplicitDeny reports an access denied that a Deny statement of a policy caused, for example one that
+// allows AWS only from the egress IP of the organization's VPN.
+func IsExplicitDeny(err error) bool {
+	var ae smithy.APIError
+	return IsAccessDenied(err) && errors.As(err, &ae) && strings.Contains(strings.ToLower(ae.ErrorMessage()), "explicit deny")
 }

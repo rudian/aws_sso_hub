@@ -328,3 +328,28 @@ func TestConsoleProxyFollowsThePortal(t *testing.T) {
 		t.Fatal("settings:changed must follow the removal")
 	}
 }
+
+// The repository engine's CodeCommit calls for a portal's profiles go through the portal's proxy too.
+func TestProfileSourceCarriesThePortalProxy(t *testing.T) {
+	w := newWorld(t)
+	setConsoleProxy(w, "initech", "192.0.2.10:3128")
+	ps, err := w.c.profileSource(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initech, others := 0, 0
+	for _, p := range ps {
+		want := ""
+		if p.Portal == "initech" {
+			want, initech = "192.0.2.10:3128", initech+1
+		} else {
+			others++
+		}
+		if p.Proxy != want {
+			t.Errorf("%s (portal %q): proxy %q, want %q", p.Name, p.Portal, p.Proxy, want)
+		}
+	}
+	if initech == 0 || others == 0 {
+		t.Errorf("want profiles of initech and of other portals: %d, %d", initech, others)
+	}
+}

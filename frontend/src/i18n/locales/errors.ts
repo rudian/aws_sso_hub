@@ -72,6 +72,8 @@ export const zh = {
   'errors.E_IMPORT_FORMAT.body': '它不是 AWS SSO Hub 导出的账号配置，或者来自更新的版本。',
   'errors.E_CHROME_MISSING': '没有找到 Google Chrome',
   'errors.E_CHROME_MISSING.body': '这个门户的控制台设为经代理打开，需要 Google Chrome。请把它安装到“应用程序”文件夹，或在门户菜单里关闭代理。',
+  'errors.E_AWS_EXPLICIT_DENY': 'AWS 拒绝了这个请求（explicit deny）',
+  'errors.E_AWS_EXPLICIT_DENY.body': '不是角色缺少权限，而是你们组织的策略明确拒绝了它，常见原因是只允许经公司 VPN 访问 AWS。请连上 VPN，在门户菜单里选“控制台经代理打开…”，填上 VPN 的代理，再试一次。',
 } as const
 
 export const en: { [K in keyof typeof zh]: string } = {
@@ -146,4 +148,6 @@ export const en: { [K in keyof typeof zh]: string } = {
   'errors.E_IMPORT_FORMAT.body': 'It isn’t an AWS SSO Hub accounts export, or it comes from a newer version.',
   'errors.E_CHROME_MISSING': 'Google Chrome wasn’t found',
   'errors.E_CHROME_MISSING.body': 'This portal’s console opens through a proxy, which needs Google Chrome. Install it in Applications, or turn the proxy off in the portal menu.',
+  'errors.E_AWS_EXPLICIT_DENY': 'AWS denied this request (explicit deny)',
+  'errors.E_AWS_EXPLICIT_DENY.body': 'Your role isn’t missing a permission: a policy of your organization denies the request, often because AWS is allowed only through its VPN. Connect to the VPN, choose Open console through a proxy… in the portal menu, enter the VPN’s proxy, and try again.',
 }

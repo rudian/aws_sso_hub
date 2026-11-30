@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/smithy-go"
 
 	"github.com/rudian/aws_sso_hub/internal/api"
 	"github.com/rudian/aws_sso_hub/internal/codecommit"
@@ -105,9 +107,13 @@ func (b *fakeBackup) Snapshot(path, display string, kind api.BackupKind, reason 
 type fakeCC struct {
 	account string
 	repos   map[string]string
+	fail    error // returned by every call when set
 }
 
 func (f *fakeCC) BatchGetRepositories(ctx context.Context, names []string) (codecommit.BatchResult, error) {
+	if f.fail != nil {
+		return codecommit.BatchResult{}, f.fail
+	}
 	res := codecommit.BatchResult{Found: []codecommit.RepoMeta{}, NotFound: []string{}, KMSErrors: []string{}}
 	for _, n := range names {
 		if id := f.repos[n]; id != "" {
@@ -119,6 +125,9 @@ func (f *fakeCC) BatchGetRepositories(ctx context.Context, names []string) (code
 	return res, nil
 }
 func (f *fakeCC) ListRepositories(ctx context.Context) ([]codecommit.RepoMeta, error) {
+	if f.fail != nil {
+		return nil, f.fail
+	}
 	var out []codecommit.RepoMeta
 	for n, id := range f.repos {
 		out = append(out, codecommit.RepoMeta{Name: n, AccountID: f.account, RepositoryID: id})
@@ -137,6 +146,7 @@ type fixture struct {
 	events  *eventLog
 	profs   *[]repos.ProfileInfo
 	ccAPIs  map[string]*fakeCC
+	proxies []string // "<access key>=<proxy>" for every CodeCommit client made
 	code    string
 	remote  *func(region, name string) string
 	gitHook func(g *gitx.Git) *gitx.Git
@@ -213,8 +223,9 @@ func newFixture(t *testing.T) *fixture {
 			return append([]repos.ProfileInfo(nil), *f.profs...), nil
 		},
 		Store: f.store, Backup: f.backup,
-		CodeCommit: func(p aws.CredentialsProvider, region string) codecommit.API {
+		CodeCommit: func(p aws.CredentialsProvider, region, proxy string) codecommit.API {
 			cr, _ := p.Retrieve(context.Background())
+			f.proxies = append(f.proxies, cr.AccessKeyID+"="+proxy)
 			return f.ccAPIs[cr.AccessKeyID]
 		},
 		Emit: f.events.emit,
@@ -917,6 +928,57 @@ func TestListRemote(t *testing.T) {
 	}
 	if _, err := f.eng.ListRemote(context.Background(), "initech-admin", "mars"); err == nil || api.AsAppError(err).Code != api.ErrInvalidRegion {
 		t.Errorf("region: %v", err)
+	}
+}
+
+// A portal with a proxy is one whose organization allows AWS only from the proxy's egress IP.
+func TestListRemoteGoesThroughThePortalProxy(t *testing.T) {
+	f := newFixture(t)
+	(*f.profs)[1].Proxy = "10.0.0.1:3128" // initech-admin
+	if _, err := f.eng.ListRemote(context.Background(), "initech-admin", "us-east-1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(f.proxies, ","); got != "INITECH=10.0.0.1:3128" {
+		t.Errorf("CodeCommit clients: %s", got)
+	}
+}
+
+func deniedBy(operation, message string) error {
+	return &smithy.OperationError{ServiceID: "CodeCommit", OperationName: operation,
+		Err: &smithy.GenericAPIError{Code: "AccessDeniedException", Message: message}}
+}
+
+func TestListRemoteAccessDenied(t *testing.T) {
+	f := newFixture(t)
+	f.ccAPIs["INITECH"].fail = deniedBy("ListRepositories", "User: arn:aws:sts::777788889999:assumed-role/R/jane is not "+
+		"authorized to perform: codecommit:ListRepositories with an explicit deny in an identity-based policy")
+	_, err := f.eng.ListRemote(context.Background(), "initech-admin", "us-east-1")
+	if ae := api.AsAppError(err); ae == nil || ae.Code != api.ErrAWSExplicitDeny || ae.Detail != "codecommit:ListRepositories" {
+		t.Errorf("explicit deny: %v", err)
+	}
+	f.ccAPIs["INITECH"].fail = deniedBy("BatchGetRepositories", "User: arn:aws:sts::777788889999:assumed-role/R/jane is not "+
+		"authorized to perform: codecommit:BatchGetRepositories because no identity-based policy allows the codecommit:BatchGetRepositories action")
+	_, err = f.eng.ListRemote(context.Background(), "initech-admin", "us-east-1")
+	if ae := api.AsAppError(err); ae == nil || ae.Code != api.ErrAWSAccessDenied || ae.Detail != "codecommit:BatchGetRepositories" {
+		t.Errorf("access denied: %v", err)
+	}
+}
+
+func TestDetectOwnersGoesThroughThePortalProxy(t *testing.T) {
+	f := newFixture(t)
+	f.newRepo("one", ccURL("svc_one"))
+	for i := range *f.profs {
+		if (*f.profs)[i].Portal == "initech" {
+			(*f.profs)[i].Proxy = "10.0.0.1:3128"
+		}
+	}
+	f.state()
+	if _, err := f.eng.DetectOwners(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(f.proxies)
+	if got := strings.Join(f.proxies, ","); got != "ACME=,GLOBEX=,INITECH=10.0.0.1:3128" {
+		t.Errorf("CodeCommit clients: %s", got)
 	}
 }
 

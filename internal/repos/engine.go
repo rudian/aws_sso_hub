@@ -32,6 +32,7 @@ type ProfileInfo struct {
 	Usable                  bool
 	NotSignedInPortal       string
 	Provider                aws.CredentialsProvider
+	Proxy                   string // HTTP proxy (host:port) of the portal, for the CodeCommit API calls; "" = none
 }
 
 // ProfileSource lists the profiles. It is called often and must be cheap.

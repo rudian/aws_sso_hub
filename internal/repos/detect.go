@@ -107,7 +107,7 @@ func groupProfiles(ps []ProfileInfo) []accountGroup {
 
 func (g accountGroup) toAccount() codecommit.Account {
 	pref := g.preferred()
-	a := codecommit.Account{AccountID: g.key, Profiles: g.names(), Preferred: pref.Name, Provider: pref.Provider, Usable: pref.Usable}
+	a := codecommit.Account{AccountID: g.key, Profiles: g.names(), Preferred: pref.Name, Provider: pref.Provider, Usable: pref.Usable, Proxy: pref.Proxy}
 	for _, p := range g.profiles {
 		if !p.Usable && p.NotSignedInPortal != "" {
 			a.Portal = p.NotSignedInPortal

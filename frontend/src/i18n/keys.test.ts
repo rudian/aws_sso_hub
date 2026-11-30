@@ -63,6 +63,19 @@ describe('locale files', () => {
   it('the banner.cliMissing override replaces the default text', () => {
     expect(makeT('zh-CN')('banner.cliMissing')).toBe('没有找到 AWS CLI v2，仓库绑定和 Git 推送暂时不可用。')
   })
+
+  it('an explicit deny is not told as a missing permission: it points to the VPN and the portal menu’s proxy', () => {
+    for (const lang of ['en', 'zh-CN'] as const) {
+      const t = makeT(lang)
+      const denied = { code: ErrorCode.ErrAWSExplicitDeny, message: 'x', params: {}, detail: 'codecommit:ListRepositories' }
+      const text = errorText(denied, t)
+      const plain = errorText({ ...denied, code: ErrorCode.ErrAWSAccessDenied }, t)
+      expect(text.title, lang).not.toBe(plain.title)
+      expect(text.body, lang).toContain('VPN')
+      expect(text.body, lang).toContain(t('portal.menu.consoleProxy'))
+      expect(text.detail, lang).toBe('codecommit:ListRepositories')
+    }
+  })
 })
 
 describe('E_INVALID_INPUT field labels', () => {

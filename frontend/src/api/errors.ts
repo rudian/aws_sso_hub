@@ -110,4 +110,5 @@ export const errorKeys: Record<ErrorCode, { title: MessageKey; body?: MessageKey
   [ErrorCode.ErrUnsupportedOS]: e(ErrorCode.ErrUnsupportedOS),
   [ErrorCode.ErrImportFormat]: e(ErrorCode.ErrImportFormat, true),
   [ErrorCode.ErrChromeMissing]: e(ErrorCode.ErrChromeMissing, true),
+  [ErrorCode.ErrAWSExplicitDeny]: e(ErrorCode.ErrAWSExplicitDeny, true),
 }

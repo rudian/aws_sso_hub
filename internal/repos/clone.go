@@ -36,7 +36,7 @@ func (e *Engine) ListRemote(ctx context.Context, profile, region string) ([]api.
 	if e.d.CodeCommit == nil {
 		return nil, api.NewError(api.ErrInternal, "no CodeCommit client configured")
 	}
-	metas, err := e.d.CodeCommit(p.Provider, region).ListRepositories(ctx)
+	metas, err := e.d.CodeCommit(p.Provider, region, p.Proxy).ListRepositories(ctx)
 	if err != nil {
 		return nil, mapAWSError(err, p)
 	}
@@ -65,8 +65,10 @@ func mapAWSError(err error, p ProfileInfo) error {
 			portal = p.Portal
 		}
 		return api.NewError(api.ErrNotSignedIn, "profile is not signed in").WithParam("portal", portal)
+	case codecommit.IsExplicitDeny(err):
+		return api.NewError(api.ErrAWSExplicitDeny, "explicit deny").WithDetail(codecommit.Action(err))
 	case codecommit.IsAccessDenied(err):
-		return api.NewError(api.ErrAWSAccessDenied, "access denied").WithDetail("codecommit:ListRepositories")
+		return api.NewError(api.ErrAWSAccessDenied, "access denied").WithDetail(codecommit.Action(err))
 	}
 	return api.NewError(api.ErrAWSAPI, "AWS returned an error").WithDetail(err.Error())
 }

@@ -306,6 +306,7 @@ func (c *Container) profileSource(ctx context.Context) ([]repos.ProfileInfo, err
 		out = append(out, repos.ProfileInfo{
 			Name: p.Name, AccountID: p.AccountID, Portal: p.Portal, Kind: p.Kind, ColorSlot: p.ColorSlot,
 			Monogram: p.Monogram, Usable: p.Usable, NotSignedInPortal: p.NotSignedInPortal, Provider: p.Provider,
+			Proxy: c.Settings.ConsoleProxy(p.Portal),
 		})
 	}
 	return out, nil

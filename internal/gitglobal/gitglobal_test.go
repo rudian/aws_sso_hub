@@ -120,7 +120,7 @@ func newFx(t *testing.T) *fx {
 	f.repos = repos.New(repos.Deps{
 		Paths: pathsV, Git: gitFn, AWSPath: func() (string, error) { return f.aws, nil }, AWSReady: func() bool { return true },
 		Profiles: profiles, Store: &store{roots: []string{f.code}}, Backup: f.backup,
-		CodeCommit: func(p aws.CredentialsProvider, region string) codecommit.API { return nil },
+		CodeCommit: func(p aws.CredentialsProvider, region, proxy string) codecommit.API { return nil },
 		Emit:       func(name string, data any) {}, Now: time.Now, GOOS: "darwin",
 	})
 	f.eng = gitglobal.New(gitglobal.Deps{

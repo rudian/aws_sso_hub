@@ -63,6 +63,7 @@ const (
 	ErrUnsupportedOS       ErrorCode = "E_UNSUPPORTED_OS"
 	ErrImportFormat        ErrorCode = "E_IMPORT_FORMAT" // params: reason (not-json | format | version | size | limit)
 	ErrChromeMissing       ErrorCode = "E_CHROME_MISSING"
+	ErrAWSExplicitDeny     ErrorCode = "E_AWS_EXPLICIT_DENY" // detail: action, e.g. codecommit:ListRepositories
 )
 
 // AppError is the only error type returned by bound methods. Wails delivers its JSON to JS as error.cause.

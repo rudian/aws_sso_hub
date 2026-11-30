@@ -628,6 +628,11 @@ export enum ErrorCode {
      */
     ErrImportFormat = "E_IMPORT_FORMAT",
     ErrChromeMissing = "E_CHROME_MISSING",
+
+    /**
+     * detail: action, e.g. codecommit:ListRepositories
+     */
+    ErrAWSExplicitDeny = "E_AWS_EXPLICIT_DENY",
 };
 
 /**

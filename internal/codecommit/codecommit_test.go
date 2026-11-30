@@ -74,7 +74,7 @@ func TestBatchGetRepositoriesParses(t *testing.T) {
 			"errors":               []map[string]any{{"errorCode": "EncryptionKeyAccessDeniedException", "repositoryName": "kms_repo", "errorMessage": "x"}},
 		}
 	})
-	res, err := NewFactory(url)(staticProv("AKIAIOSFODNN7EXAMPLE"), "us-east-1").BatchGetRepositories(context.Background(), []string{"found_repo", "missing_repo", "kms_repo"})
+	res, err := NewFactory(url)(staticProv("AKIAIOSFODNN7EXAMPLE"), "us-east-1", "").BatchGetRepositories(context.Background(), []string{"found_repo", "missing_repo", "kms_repo"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestListRepositoriesPaginates(t *testing.T) {
 		}
 		return 400, map[string]string{"__type": "UnknownOperationException"}
 	})
-	metas, err := NewFactory(url)(staticProv("AKIAIOSFODNN7EXAMPLE"), "us-east-1").ListRepositories(context.Background())
+	metas, err := NewFactory(url)(staticProv("AKIAIOSFODNN7EXAMPLE"), "us-east-1", "").ListRepositories(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func (f *fakeAPI) BatchGetRepositories(ctx context.Context, names []string) (Bat
 func (f *fakeAPI) ListRepositories(ctx context.Context) ([]RepoMeta, error) { return nil, nil }
 
 func factoryFor(apis map[string]*fakeAPI, regions *[]string) Factory {
-	return func(p aws.CredentialsProvider, region string) API {
+	return func(p aws.CredentialsProvider, region, proxy string) API {
 		cr, _ := p.Retrieve(context.Background())
 		if regions != nil {
 			*regions = append(*regions, region)
@@ -270,14 +270,14 @@ func TestErrorClassification(t *testing.T) {
 	_, url := newFakeCC(t, func(op string, body map[string]any) (int, any) {
 		return 400, map[string]string{"__type": "AccessDeniedException", "message": "nope"}
 	})
-	_, err := NewFactory(url)(staticProv("AKIAIOSFODNN7EXAMPLE"), "us-east-1").BatchGetRepositories(context.Background(), []string{"r"})
-	if err == nil || !IsAccessDenied(err) || IsNotSignedIn(err) {
+	_, err := NewFactory(url)(staticProv("AKIAIOSFODNN7EXAMPLE"), "us-east-1", "").BatchGetRepositories(context.Background(), []string{"r"})
+	if err == nil || !IsAccessDenied(err) || IsNotSignedIn(err) || IsExplicitDeny(err) {
 		t.Errorf("access denied: %v", err)
 	}
 	_, url2 := newFakeCC(t, func(op string, body map[string]any) (int, any) {
 		return 400, map[string]string{"__type": "ExpiredTokenException", "message": "expired"}
 	})
-	_, err = NewFactory(url2)(staticProv("AKIAIOSFODNN7EXAMPLE"), "us-east-1").BatchGetRepositories(context.Background(), []string{"r"})
+	_, err = NewFactory(url2)(staticProv("AKIAIOSFODNN7EXAMPLE"), "us-east-1", "").BatchGetRepositories(context.Background(), []string{"r"})
 	if err == nil || !IsNotSignedIn(err) || IsAccessDenied(err) {
 		t.Errorf("expired: %v", err)
 	}
@@ -285,11 +285,85 @@ func TestErrorClassification(t *testing.T) {
 	failing := aws.CredentialsProviderFunc(func(ctx context.Context) (aws.Credentials, error) {
 		return aws.Credentials{}, api.NewError(api.ErrNotSignedIn, "not signed in").WithParam("portal", "initech")
 	})
-	_, err = NewFactory(url)(failing, "us-east-1").BatchGetRepositories(context.Background(), []string{"r"})
+	_, err = NewFactory(url)(failing, "us-east-1", "").BatchGetRepositories(context.Background(), []string{"r"})
 	if err == nil || !IsNotSignedIn(err) {
 		t.Errorf("provider failure: %v", err)
 	}
-	if IsAccessDenied(nil) || IsNotSignedIn(nil) {
+	if IsAccessDenied(nil) || IsNotSignedIn(nil) || IsExplicitDeny(nil) {
 		t.Error("nil must not match")
+	}
+}
+
+// The message AWS sends when a policy denies the call, e.g. one that allows AWS only from a VPN's egress IP.
+const explicitDenyMessage = "User: arn:aws:sts::111122223333:assumed-role/AWSReservedSSO_Developer_0123456789abcdef/jane " +
+	"is not authorized to perform: codecommit:ListRepositories with an explicit deny in an identity-based policy"
+
+func TestIsExplicitDeny(t *testing.T) {
+	_, url := newFakeCC(t, func(op string, body map[string]any) (int, any) {
+		return 400, map[string]string{"__type": "AccessDeniedException", "message": explicitDenyMessage}
+	})
+	_, err := NewFactory(url)(staticProv("AKIAIOSFODNN7EXAMPLE"), "us-east-1", "").ListRepositories(context.Background())
+	if err == nil || !IsExplicitDeny(err) || !IsAccessDenied(err) {
+		t.Errorf("explicit deny: %v", err)
+	}
+}
+
+// proxyHost starts an HTTP proxy that answers every request like CodeCommit with no repositories, and returns
+// its host:port and the hosts it was asked for.
+func proxyHost(t *testing.T) (string, *[]string) {
+	var mu sync.Mutex
+	var hosts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		hosts = append(hosts, r.URL.Host)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/x-amz-json-1.1")
+		_ = json.NewEncoder(w).Encode(map[string]any{"repositories": []any{}})
+	}))
+	t.Cleanup(srv.Close)
+	return strings.TrimPrefix(srv.URL, "http://"), &hosts
+}
+
+func TestNewFactorySendsRequestsThroughTheProxy(t *testing.T) {
+	proxy, hosts := proxyHost(t)
+	// codecommit.invalid never resolves: the call can only succeed through the proxy.
+	_, err := NewFactory("http://codecommit.invalid")(staticProv("AKIAIOSFODNN7EXAMPLE"), "us-east-1", proxy).ListRepositories(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(*hosts) != 1 || (*hosts)[0] != "codecommit.invalid" {
+		t.Errorf("the proxy was asked for %v", *hosts)
+	}
+}
+
+func TestNewFactoryNeverGoesDirectWhenTheProxyIsDown(t *testing.T) {
+	f, url := newFakeCC(t, func(op string, body map[string]any) (int, any) {
+		return 200, map[string]any{"repositories": []any{}}
+	})
+	down := httptest.NewServer(http.NotFoundHandler())
+	proxy := strings.TrimPrefix(down.URL, "http://")
+	down.Close()
+	_, err := NewFactory(url)(staticProv("AKIAIOSFODNN7EXAMPLE"), "us-east-1", proxy).ListRepositories(context.Background())
+	if err == nil {
+		t.Error("a proxy that is down must fail the call")
+	}
+	if len(f.targets) != 0 {
+		t.Errorf("went to CodeCommit directly: %v", f.targets)
+	}
+}
+
+func TestDetectSendsEachAccountThroughItsProxy(t *testing.T) {
+	apis := map[string]*fakeAPI{"A": {account: "111111111111"}, "B": {account: "222222222222"}}
+	a := acct("A", "pa", true)
+	a.Proxy = "10.0.0.1:3128"
+	var got []string
+	f := func(p aws.CredentialsProvider, region, proxy string) API {
+		cr, _ := p.Retrieve(context.Background())
+		got = append(got, cr.AccessKeyID+"="+proxy)
+		return apis[cr.AccessKeyID]
+	}
+	Detect(context.Background(), []Query{{"k", "us-east-1", "r"}}, []Account{a, acct("B", "pb", true)}, f)
+	if strings.Join(got, ",") != "A=10.0.0.1:3128,B=" {
+		t.Errorf("factory proxies: %v", got)
 	}
 }
